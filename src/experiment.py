@@ -23,8 +23,23 @@ OPTIMIZERS = {
     "RAdam": lambda params, lr: torch.optim.RAdam(params, lr=lr),
 }
 
+# Reference starting rates for the 10 scheduler-based adaptive experiments.
+ADAPTIVE_START_LR = {
+    "SGD": 0.01,
+    "SGD_Momentum": 0.01,
+    "RMSprop": 0.001,
+    "Adam": 0.001,
+    "AdamW": 0.001,
+    "Adagrad": 0.01,
+    "Adadelta": 1.0,
+    "Adamax": 0.002,
+    "NAdam": 0.002,
+    "RAdam": 0.001,
+}
 
-def run_experiment(optimizer_name: str, lr: float, run_name: str) -> None:
+
+def run_experiment(optimizer_name: str, lr: float, run_name: str,
+                   adaptive: bool = False) -> dict:
     if optimizer_name not in OPTIMIZERS:
         raise ValueError(f"Unknown optimizer: {optimizer_name}. Choose from {list(OPTIMIZERS)}")
 
@@ -44,8 +59,16 @@ def run_experiment(optimizer_name: str, lr: float, run_name: str) -> None:
 
     model = nn.Sequential(nn.Linear(1, 32), nn.Tanh(), nn.Linear(32, 1)).to(device)
     optimizer = OPTIMIZERS[optimizer_name](model.parameters(), lr)
+    scheduler = None
+    if adaptive:
+        # Reduce LR when validation loss stops improving.
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=0.5, patience=8,
+            threshold=1e-4, min_lr=1e-7
+        )
+
     criterion = nn.MSELoss()
-    train_losses, val_losses = [], []
+    train_losses, val_losses, lr_history = [], [], []
     epochs = 150
 
     for epoch in range(epochs):
@@ -61,8 +84,15 @@ def run_experiment(optimizer_name: str, lr: float, run_name: str) -> None:
         model.eval()
         with torch.no_grad():
             val_loss = criterion(model(x_val), y_val).item()
+        if not np.isfinite(val_loss):
+            print(f"{run_name}: validation diverged at epoch {epoch + 1}")
+            break
+        if scheduler is not None:
+            scheduler.step(val_loss)
+
         train_losses.append(float(loss.item()))
         val_losses.append(float(val_loss))
+        lr_history.append(float(optimizer.param_groups[0]["lr"]))
 
     output_dir = Path("results")
     output_dir.mkdir(exist_ok=True)
@@ -73,7 +103,8 @@ def run_experiment(optimizer_name: str, lr: float, run_name: str) -> None:
         plt.plot(range(1, len(val_losses) + 1), val_losses, label="Validation loss")
         plt.xlabel("Epoch")
         plt.ylabel("MSE loss")
-        plt.title(f"{optimizer_name} | learning rate = {lr:g}")
+        mode = "adaptive scheduler" if adaptive else "fixed learning rate"
+        plt.title(f"{optimizer_name} | {mode} | start LR = {lr:g}")
         plt.grid(alpha=0.25)
         plt.legend()
         plt.tight_layout()
@@ -83,17 +114,20 @@ def run_experiment(optimizer_name: str, lr: float, run_name: str) -> None:
     result = {
         "experiment": run_name,
         "optimizer": optimizer_name,
-        "learning_rate": lr,
+        "learning_rate_type": "adaptive_scheduler" if adaptive else "fixed",
+        "initial_learning_rate": lr,
+        "final_learning_rate": lr_history[-1] if lr_history else lr,
         "epochs_completed": len(train_losses),
         "final_train_mse": train_losses[-1] if train_losses else None,
         "final_validation_mse": val_losses[-1] if val_losses else None,
         "device": str(device),
-        "status": "diverged" if len(train_losses) < epochs else "completed",
+        "status": "completed" if len(train_losses) == epochs else "diverged",
     }
     (output_dir / f"{safe_name}_metrics.json").write_text(
         json.dumps(result, indent=2), encoding="utf-8"
     )
     print(json.dumps(result, indent=2))
+    return result
 
 
 if __name__ == "__main__":
@@ -101,5 +135,7 @@ if __name__ == "__main__":
     parser.add_argument("--optimizer", choices=OPTIMIZERS, required=True)
     parser.add_argument("--lr", type=float, required=True)
     parser.add_argument("--name", default="custom_experiment")
+    parser.add_argument("--adaptive", action="store_true",
+                        help="Use ReduceLROnPlateau to adapt the learning rate.")
     args = parser.parse_args()
-    run_experiment(args.optimizer, args.lr, args.name)
+    run_experiment(args.optimizer, args.lr, args.name, args.adaptive)
