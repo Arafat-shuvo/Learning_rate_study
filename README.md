@@ -1,63 +1,102 @@
-# Optimizer and Learning Rate Study: 10 Experiments
+# Optimizer and Learning Rate Study: 110 Experiments
 
-This project compares 10 optimizer–learning-rate combinations on the same synthetic regression task. The dataset, model, random seed, train/validation split and training budget are kept constant. Both optimizer and learning rate vary between experiments.
+This repository runs a controlled study of **10 optimizers × 10 fixed learning rates (100 runs)**, plus **one adaptive-learning-rate run for each optimizer (10 runs)**: **110 experiments total**.
 
-## Experiment plan
+The same synthetic regression dataset, model architecture, random seed, train/validation split and epoch budget are used across runs. The optimizer and learning-rate strategy are the variables being studied.
 
-| # | Optimizer | Learning rate | What to observe |
-|---:|---|---:|---|
-| 1 | SGD | 0.01 | Basic gradient descent; may converge more slowly. |
-| 2 | SGD with momentum | 0.01 | Momentum may smooth updates and accelerate progress. |
-| 3 | RMSprop | 0.001 | Adaptive per-parameter updates. |
-| 4 | Adam | 0.001 | Common adaptive baseline. |
-| 5 | AdamW | 0.001 | Adam with decoupled weight decay (default weight decay is zero here). |
-| 6 | Adagrad | 0.01 | Adaptive learning rates; effective step sizes can shrink over time. |
-| 7 | Adadelta | 1.0 | Uses running update/gradient statistics to scale updates. |
-| 8 | Adamax | 0.002 | Adam variant based on the infinity norm. |
-| 9 | NAdam | 0.002 | Adam with Nesterov-style momentum. |
-| 10 | RAdam | 0.001 | Rectified Adam variant. |
+## 1. Ten optimizers
 
-These are starting-point learning rates, not guaranteed best values. Optimizers have different update rules and may need different learning-rate ranges. Results depend on the task, model, initialization and training duration.
+1. SGD
+2. SGD with Momentum (0.9)
+3. RMSprop
+4. Adam
+5. AdamW
+6. Adagrad
+7. Adadelta
+8. Adamax
+9. NAdam
+10. RAdam
 
-## Install
+## 2. Ten fixed learning rates per optimizer
+
+Every optimizer is tested with every value below. This creates 10 × 10 = **100 fixed-LR experiments**.
+
+| # | Fixed learning rate |
+|---:|---:|
+| 1 | 0.00001 |
+| 2 | 0.0001 |
+| 3 | 0.0005 |
+| 4 | 0.001 |
+| 5 | 0.005 |
+| 6 | 0.01 |
+| 7 | 0.05 |
+| 8 | 0.1 |
+| 9 | 0.5 |
+| 10 | 1.0 |
+
+Some combinations may converge slowly or diverge. That is useful information in a learning-rate sensitivity study; the results are not assumed in advance.
+
+## 3. Ten adaptive-learning-rate experiments
+
+There is one additional adaptive run for each of the 10 optimizers. These runs use **PyTorch ReduceLROnPlateau**, which monitors validation loss and reduces the learning rate by a factor of 0.5 after 8 epochs without sufficient improvement (minimum LR 1e-7).
+
+| Optimizer | Initial LR for adaptive run |
+|---|---:|
+| SGD | 0.01 |
+| SGD with Momentum | 0.01 |
+| RMSprop | 0.001 |
+| Adam | 0.001 |
+| AdamW | 0.001 |
+| Adagrad | 0.01 |
+| Adadelta | 1.0 |
+| Adamax | 0.002 |
+| NAdam | 0.002 |
+| RAdam | 0.001 |
+
+**Total: 100 fixed-LR runs + 10 adaptive-scheduler runs = 110 runs.**
+
+Note: Adaptive here means a learning-rate scheduler that changes the optimizer's LR during training. It is distinct from optimizers such as Adam or RMSprop, whose update rules already adapt parameter-wise step sizes.
+
+## 4. Install
+
+Ubuntu/Linux:
 
 ```bash
+git clone https://github.com/Arafat-shuvo/Learning_rate_study.git
+cd Learning_rate_study
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Run all experiments
+## 5. Run all 110 experiments
 
 ```bash
-python experiments/01_sgd_lr_0_01.py
-python experiments/02_sgd_momentum_lr_0_01.py
-python experiments/03_rmsprop_lr_0_001.py
-python experiments/04_adam_lr_0_001.py
-python experiments/05_adamw_lr_0_001.py
-python experiments/06_adagrad_lr_0_01.py
-python experiments/07_adadelta_lr_1_0.py
-python experiments/08_adamax_lr_0_002.py
-python experiments/09_nadam_lr_0_002.py
-python experiments/10_radam_lr_0_001.py
+python experiments/run_all_110.py
 ```
 
-Each run saves a loss-curve PNG and JSON metrics under `results/`. The shared implementation is `src/experiment.py`.
+The script runs all 100 fixed combinations first, then the 10 adaptive-scheduler experiments. It writes individual loss-curve PNG files and JSON metrics under `results/`, plus a combined `results/summary.csv` and `results/summary.json`.
 
-## Custom experiment
+To run one custom fixed-LR experiment:
 
 ```bash
-python src/experiment.py --optimizer Adam --lr 0.0005 --name adam_custom_0_0005
+python src/experiment.py --optimizer Adam --lr 0.0005 --name adam_custom
 ```
 
-Supported optimizers: `SGD`, `SGD_Momentum`, `RMSprop`, `Adam`, `AdamW`, `Adagrad`, `Adadelta`, `Adamax`, `NAdam`, and `RAdam`.
+To run one adaptive-scheduler experiment:
 
-## How to interpret
+```bash
+python src/experiment.py --optimizer Adam --lr 0.001 --name adam_adaptive --adaptive
+```
 
-- Slow, steady loss reduction: the learning rate may be conservative.
-- Smooth reduction to a low value: a promising optimizer/LR combination for this task.
-- Oscillation or rising loss: the learning rate may be too high for that optimizer.
-- Non-finite loss: the run is marked as diverged.
-- Compare validation MSE as well as training MSE.
+## 6. How to interpret results
 
-**Fair-comparison note:** this first study compares practical optimizer/LR combinations. To isolate the effect of optimizer alone, keep the learning rate fixed; to isolate learning rate alone, keep the optimizer fixed. A later grid search can test every optimizer across several learning rates.
+- Compare final validation MSE, not training loss alone.
+- A steadily decreasing loss suggests the chosen LR is workable for this task.
+- Oscillation, rising loss or non-finite values can indicate an excessively high LR.
+- A very slow decrease may indicate an LR that is too small.
+- For adaptive runs, inspect both initial and final learning rates to see whether the scheduler reduced the LR.
+
+## 7. Reproducibility and scope
+
+All runs use the same seeded synthetic regression task and model so the optimizer/LR settings can be compared under consistent conditions. This is an educational benchmark, not evidence that one optimizer is universally best. For research conclusions, repeat with multiple seeds and validate on the target dataset/model.
